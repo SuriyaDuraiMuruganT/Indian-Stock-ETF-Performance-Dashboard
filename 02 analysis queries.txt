@@ -1,0 +1,103 @@
+-- ============================================================
+-- INDIAN STOCK & ETF PERFORMANCE ANALYSIS
+-- SECTION 2: ANALYSIS QUERIES
+-- ============================================================
+-- Built on top of stock_prices_raw (see 01_schema_and_load.sql)
+-- Demonstrates: window functions, CTEs, NULL handling
+-- ============================================================
+
+
+-- ------------------------------------------------------------
+-- 1. DAILY RETURNS
+-- ------------------------------------------------------------
+-- Uses LAG() to compare each day's close to the previous
+-- trading day's close, partitioned per symbol so returns never
+-- bleed across different stocks/ETFs.
+-- First trading day per symbol returns NULL (no prior day).
+-- ------------------------------------------------------------
+SELECT
+    symbol,
+    trade_date,
+    close_price,
+    LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date) AS prev_day_close,
+    ROUND(
+        (close_price - LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date))
+        / LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date) * 100
+    , 2) AS daily_return_pct
+FROM stock_prices_raw
+ORDER BY symbol, trade_date;
+
+
+-- ------------------------------------------------------------
+-- 2. 20-DAY AND 50-DAY MOVING AVERAGES
+-- ------------------------------------------------------------
+-- Sliding window frames (ROWS BETWEEN ... PRECEDING) computed
+-- per symbol. Early rows (before 20/50 days of history exist)
+-- average over whatever rows are available, as expected.
+-- ------------------------------------------------------------
+SELECT
+    symbol,
+    trade_date,
+    close_price,
+    ROUND(AVG(close_price) OVER (
+        PARTITION BY symbol ORDER BY trade_date
+        ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+    ), 2) AS ma_20,
+    ROUND(AVG(close_price) OVER (
+        PARTITION BY symbol ORDER BY trade_date
+        ROWS BETWEEN 49 PRECEDING AND CURRENT ROW
+    ), 2) AS ma_50
+FROM stock_prices_raw
+ORDER BY symbol, trade_date;
+
+
+-- ------------------------------------------------------------
+-- 3. VOLATILITY RANKING (CTE + WINDOW FUNCTION)
+-- ------------------------------------------------------------
+-- Two-stage CTE:
+--   daily_returns -> computes per-day % returns
+--   volatility    -> aggregates those returns into STDDEV
+-- Final SELECT ranks all symbols by volatility using RANK().
+-- ------------------------------------------------------------
+WITH daily_returns AS (
+    SELECT
+        symbol,
+        trade_date,
+        (close_price - LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date))
+        / LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date) * 100 AS daily_return_pct
+    FROM stock_prices_raw
+),
+volatility AS (
+    SELECT
+        symbol,
+        ROUND(STDDEV(daily_return_pct)::NUMERIC, 2) AS volatility
+    FROM daily_returns
+    GROUP BY symbol
+)
+SELECT
+    symbol,
+    volatility,
+    RANK() OVER (ORDER BY volatility DESC) AS volatility_rank
+FROM volatility;
+
+
+-- ------------------------------------------------------------
+-- 4. NULL HANDLING
+-- ------------------------------------------------------------
+-- COALESCE fills the first trading day's NULL return with 0
+-- for display/visualization purposes only. Note: this is NOT
+-- used inside the volatility calculation above, since silently
+-- treating "no data" as "0% return" would understate volatility.
+-- ------------------------------------------------------------
+SELECT
+    symbol,
+    trade_date,
+    close_price,
+    COALESCE(
+        ROUND(
+            (close_price - LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date))
+            / LAG(close_price) OVER (PARTITION BY symbol ORDER BY trade_date) * 100
+        , 2)
+    , 0) AS daily_return_pct_filled
+FROM stock_prices_raw
+ORDER BY symbol, trade_date;

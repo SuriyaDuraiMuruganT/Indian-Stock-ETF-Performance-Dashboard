@@ -1,0 +1,179 @@
+-- ============================================================
+-- INDIAN STOCK & ETF PERFORMANCE ANALYSIS
+-- SECTION 1: SCHEMA CREATION & DATA LOADING
+-- ============================================================
+-- Symbols covered: TCS, RELIANCE, CUPID, NIFTYBEES, GOLDBEES
+-- Source: NSE India historical data (per-symbol CSV export)
+-- Database: PostgreSQL
+-- ============================================================
+
+
+-- ------------------------------------------------------------
+-- 1. STAGING TABLE
+-- ------------------------------------------------------------
+-- All columns loaded as TEXT first, since NSE's export uses
+-- Indian-style comma-grouped numbers (e.g. 32,11,699) which
+-- break native numeric types on direct import.
+-- ------------------------------------------------------------
+CREATE TABLE stock_prices_staging (
+    trade_date      TEXT,
+    series          TEXT,
+    open_price      TEXT,
+    high_price      TEXT,
+    low_price       TEXT,
+    prev_close      TEXT,
+    ltp             TEXT,
+    close_price     TEXT,
+    vwap            TEXT,
+    week52_high     TEXT,
+    week52_low      TEXT,
+    volume          TEXT,
+    value           TEXT,
+    num_trades      TEXT
+);
+
+
+-- ------------------------------------------------------------
+-- 2. FINAL ANALYSIS TABLE
+-- ------------------------------------------------------------
+-- Clean, properly typed table used for all downstream analysis
+-- and the Power BI model. Redundant/low-value source columns
+-- (LTP, 52W high/low, value, num_trades) are intentionally
+-- excluded, since they don't support trend/return analysis.
+-- ------------------------------------------------------------
+CREATE TABLE stock_prices_raw (
+    symbol          VARCHAR(20),
+    trade_date      DATE,
+    open_price      DECIMAL(12,2),
+    high_price      DECIMAL(12,2),
+    low_price       DECIMAL(12,2),
+    prev_close      DECIMAL(12,2),
+    close_price     DECIMAL(12,2),
+    vwap            DECIMAL(12,2),
+    volume          BIGINT
+);
+
+
+-- ------------------------------------------------------------
+-- 3. LOAD CYCLE (repeated per symbol)
+-- ------------------------------------------------------------
+-- Each CSV is imported into stock_prices_staging via pgAdmin's
+-- Import/Export tool, then cleaned + cast + inserted here.
+-- Pattern: TRUNCATE staging -> import next CSV -> insert+cast.
+-- ------------------------------------------------------------
+
+-- TCS
+INSERT INTO stock_prices_raw (symbol, trade_date, open_price, high_price, low_price, prev_close, close_price, vwap, volume)
+SELECT
+    'TCS',
+    TO_DATE(trade_date, 'DD-Mon-YYYY'),
+    REPLACE(open_price, ',', '')::DECIMAL(12,2),
+    REPLACE(high_price, ',', '')::DECIMAL(12,2),
+    REPLACE(low_price, ',', '')::DECIMAL(12,2),
+    REPLACE(prev_close, ',', '')::DECIMAL(12,2),
+    REPLACE(close_price, ',', '')::DECIMAL(12,2),
+    REPLACE(vwap, ',', '')::DECIMAL(12,2),
+    REPLACE(volume, ',', '')::BIGINT
+FROM stock_prices_staging;
+
+TRUNCATE TABLE stock_prices_staging;
+
+-- RELIANCE
+INSERT INTO stock_prices_raw (symbol, trade_date, open_price, high_price, low_price, prev_close, close_price, vwap, volume)
+SELECT
+    'RELIANCE',
+    TO_DATE(trade_date, 'DD-Mon-YYYY'),
+    REPLACE(open_price, ',', '')::DECIMAL(12,2),
+    REPLACE(high_price, ',', '')::DECIMAL(12,2),
+    REPLACE(low_price, ',', '')::DECIMAL(12,2),
+    REPLACE(prev_close, ',', '')::DECIMAL(12,2),
+    REPLACE(close_price, ',', '')::DECIMAL(12,2),
+    REPLACE(vwap, ',', '')::DECIMAL(12,2),
+    REPLACE(volume, ',', '')::BIGINT
+FROM stock_prices_staging;
+
+TRUNCATE TABLE stock_prices_staging;
+
+-- CUPID
+INSERT INTO stock_prices_raw (symbol, trade_date, open_price, high_price, low_price, prev_close, close_price, vwap, volume)
+SELECT
+    'CUPID',
+    TO_DATE(trade_date, 'DD-Mon-YYYY'),
+    REPLACE(open_price, ',', '')::DECIMAL(12,2),
+    REPLACE(high_price, ',', '')::DECIMAL(12,2),
+    REPLACE(low_price, ',', '')::DECIMAL(12,2),
+    REPLACE(prev_close, ',', '')::DECIMAL(12,2),
+    REPLACE(close_price, ',', '')::DECIMAL(12,2),
+    REPLACE(vwap, ',', '')::DECIMAL(12,2),
+    REPLACE(volume, ',', '')::BIGINT
+FROM stock_prices_staging;
+
+TRUNCATE TABLE stock_prices_staging;
+
+-- NIFTYBEES
+INSERT INTO stock_prices_raw (symbol, trade_date, open_price, high_price, low_price, prev_close, close_price, vwap, volume)
+SELECT
+    'NIFTYBEES',
+    TO_DATE(trade_date, 'DD-Mon-YYYY'),
+    REPLACE(open_price, ',', '')::DECIMAL(12,2),
+    REPLACE(high_price, ',', '')::DECIMAL(12,2),
+    REPLACE(low_price, ',', '')::DECIMAL(12,2),
+    REPLACE(prev_close, ',', '')::DECIMAL(12,2),
+    REPLACE(close_price, ',', '')::DECIMAL(12,2),
+    REPLACE(vwap, ',', '')::DECIMAL(12,2),
+    REPLACE(volume, ',', '')::BIGINT
+FROM stock_prices_staging;
+
+TRUNCATE TABLE stock_prices_staging;
+
+-- GOLDBEES
+INSERT INTO stock_prices_raw (symbol, trade_date, open_price, high_price, low_price, prev_close, close_price, vwap, volume)
+SELECT
+    'GOLDBEES',
+    TO_DATE(trade_date, 'DD-Mon-YYYY'),
+    REPLACE(open_price, ',', '')::DECIMAL(12,2),
+    REPLACE(high_price, ',', '')::DECIMAL(12,2),
+    REPLACE(low_price, ',', '')::DECIMAL(12,2),
+    REPLACE(prev_close, ',', '')::DECIMAL(12,2),
+    REPLACE(close_price, ',', '')::DECIMAL(12,2),
+    REPLACE(vwap, ',', '')::DECIMAL(12,2),
+    REPLACE(volume, ',', '')::BIGINT
+FROM stock_prices_staging;
+
+
+-- ------------------------------------------------------------
+-- 4. DATA QUALITY CHECK
+-- ------------------------------------------------------------
+-- Confirms all 5 symbols loaded with matching row counts and
+-- a consistent, expected date range (no gaps or bad casts).
+-- ------------------------------------------------------------
+SELECT
+    symbol,
+    COUNT(*)        AS row_count,
+    MIN(trade_date) AS earliest,
+    MAX(trade_date) AS latest
+FROM stock_prices_raw
+GROUP BY symbol
+ORDER BY symbol;
+
+
+-- ------------------------------------------------------------
+-- 5. DIMENSION TABLE: SYMBOL REFERENCE
+-- ------------------------------------------------------------
+-- Small lookup table mapping each symbol to company/sector
+-- metadata. Kept separate from price data (star-schema style)
+-- rather than repeating sector/company_name on every price row.
+-- ------------------------------------------------------------
+CREATE TABLE symbol_reference (
+    symbol          VARCHAR(20) PRIMARY KEY,
+    company_name    VARCHAR(100),
+    sector          VARCHAR(50),
+    asset_type      VARCHAR(20)
+);
+
+INSERT INTO symbol_reference (symbol, company_name, sector, asset_type) VALUES
+('TCS', 'Tata Consultancy Services', 'IT', 'STOCK'),
+('RELIANCE', 'Reliance Industries', 'Energy/Conglomerate', 'STOCK'),
+('CUPID', 'Cupid Limited', 'Healthcare/Pharma', 'STOCK'),
+('NIFTYBEES', 'Nifty BeES ETF', 'Index ETF', 'ETF'),
+('GOLDBEES', 'Gold BeES ETF', 'Commodity ETF', 'ETF');

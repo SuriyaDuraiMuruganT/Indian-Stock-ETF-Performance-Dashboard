@@ -1,0 +1,77 @@
+-- ============================================================
+-- INDIAN STOCK & ETF PERFORMANCE DASHBOARD
+-- POWER BI DAX MEASURES
+-- ============================================================
+-- These measures were created inside Power BI Desktop
+-- (Data view -> New Measure), on top of the DailyReturns and
+-- MovingAverages tables loaded from PostgreSQL.
+-- ============================================================
+
+
+-- ------------------------------------------------------------
+-- 1. CAGR (Compound Annual Growth Rate)
+-- ------------------------------------------------------------
+-- Annualized return between the first and last available price
+-- for the currently selected symbol. Uses POWER() to properly
+-- compound growth over the number of years in the date range,
+-- rather than a simple average of daily % returns.
+-- ------------------------------------------------------------
+CAGR = 
+VAR StartPrice = CALCULATE(MIN(DailyReturns[close_price]), FIRSTDATE(DailyReturns[trade_date]))
+VAR EndPrice = CALCULATE(MAX(DailyReturns[close_price]), LASTDATE(DailyReturns[trade_date]))
+VAR Years = DATEDIFF(FIRSTDATE(DailyReturns[trade_date]), LASTDATE(DailyReturns[trade_date]), YEAR)
+RETURN
+    IF(Years > 0, ROUND((POWER(EndPrice / StartPrice, 1/Years) - 1) * 100, 2), BLANK())
+
+
+-- ------------------------------------------------------------
+-- 2. RUNNING MAX
+-- ------------------------------------------------------------
+-- Tracks the highest closing price reached so far, up to and
+-- including the current date. Never decreases -- it only
+-- updates when a new all-time high (within the selected date
+-- range) is reached. Used only as a helper for Drawdown % below.
+-- ------------------------------------------------------------
+Running Max = 
+CALCULATE(
+    MAX(DailyReturns[close_price]),
+    FILTER(
+        ALL(DailyReturns[trade_date]),
+        DailyReturns[trade_date] <= MAX(DailyReturns[trade_date])
+    )
+)
+
+
+-- ------------------------------------------------------------
+-- 3. DRAWDOWN %
+-- ------------------------------------------------------------
+-- How far the current price sits below its own running peak,
+-- as a percentage. Always <= 0. A value of 0 means today is a
+-- new all-time high; large negative values indicate a deep,
+-- sustained decline from the peak ("underwater curve").
+-- ------------------------------------------------------------
+Drawdown % = 
+DIVIDE(
+    MAX(DailyReturns[close_price]) - [Running Max],
+    [Running Max]
+) * 100
+
+
+-- ------------------------------------------------------------
+-- 4. AVERAGE DAILY RETURN
+-- ------------------------------------------------------------
+-- Simple average of daily_return_pct for the selected symbol.
+-- Rounded directly in the measure (not just visual formatting)
+-- so it displays consistently anywhere it's used, and to avoid
+-- floating-point display artifacts (e.g. 0.1699999999999998).
+-- ------------------------------------------------------------
+Avg Daily Return = ROUND(AVERAGE(DailyReturns[daily_return_pct]), 2)
+
+
+-- ------------------------------------------------------------
+-- 5. TOTAL TRADING DAYS
+-- ------------------------------------------------------------
+-- Simple row count for the selected symbol -- confirms how many
+-- trading days of data are being analyzed (245 per symbol here).
+-- ------------------------------------------------------------
+Total Trading Days = COUNTROWS(DailyReturns)
